@@ -46,6 +46,19 @@ async fn touch_id_enrolled() -> bool {
 
 type Outcome<T> = Result<T, String>;
 
+/// What the window says about a failed action. Cancelling is not a failure,
+/// so it says nothing.
+fn describe(error: NativeApprovalError) -> String {
+    match error {
+        NativeApprovalError::Cancelled => String::new(),
+        NativeApprovalError::Vault(vault::VaultError::WrongPassword) => {
+            "Wrong Master Password. Try again.".into()
+        }
+        NativeApprovalError::Helper(message) => message,
+        error => error.to_string(),
+    }
+}
+
 fn client() -> anyhow::Result<DaemonClient> {
     Ok(DaemonClient::new(
         resolve_socket_path(),
@@ -71,7 +84,7 @@ async fn open(password: SecretString) -> Outcome<Vault> {
     })
     .await
     .map_err(|error| error.to_string())?
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| describe(error.into()))?;
     let pin = matches!(
         PinStore::current_user().status(),
         Ok(PinStatus::Ready | PinStatus::Locked { .. })
@@ -96,7 +109,7 @@ async fn unlock() -> Outcome<Vault> {
                 | NativeApprovalError::NotEnrolled
                 | NativeApprovalError::Helper(_),
             ) => {}
-            Err(error) => return Err(error.to_string()),
+            Err(error) => return Err(describe(error)),
         }
     }
     let mut purpose = "Unlock sloosh";
@@ -105,20 +118,21 @@ async fn unlock() -> Outcome<Vault> {
             Ok(password) => return open(password).await,
             Err(NativeApprovalError::CredentialStoreLocked) => purpose = "Keyring is locked",
             Err(NativeApprovalError::CredentialStore(_)) => purpose = "Keyring is unavailable",
-            Err(NativeApprovalError::NotEnrolled) => {}
-            Err(error) => return Err(error.to_string()),
+            // Cancelling the PIN window leaves the Master Password.
+            Err(NativeApprovalError::NotEnrolled | NativeApprovalError::Cancelled) => {}
+            Err(error) => return Err(describe(error)),
         }
     }
     let password = native_approval::prompt_master_password(purpose, false)
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(describe)?;
     open(password).await
 }
 
 async fn create() -> Outcome<Vault> {
     let password = native_approval::prompt_master_password("Create vault", true)
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(describe)?;
     let response = async {
         client()?
             .request(&Request::InitVault {
@@ -136,15 +150,14 @@ async fn create() -> Outcome<Vault> {
 }
 
 async fn turn_on_pin() -> Outcome<Vault> {
-    let error = |error: NativeApprovalError| error.to_string();
     let password = native_approval::prompt_master_password("Turn on PIN", false)
         .await
-        .map_err(error)?;
+        .map_err(describe)?;
     open(password.clone()).await?;
-    let pin = native_approval::prompt_pin().await.map_err(error)?;
+    let pin = native_approval::prompt_pin().await.map_err(describe)?;
     native_approval::store_pin_credential(&password)
         .await
-        .map_err(error)?;
+        .map_err(describe)?;
     let enrolled = tokio::task::spawn_blocking(move || PinStore::current_user().enroll(&pin))
         .await
         .map_err(|error| error.to_string())?;
@@ -156,12 +169,11 @@ async fn turn_on_pin() -> Outcome<Vault> {
 }
 
 async fn turn_on_touch_id() -> Outcome<Vault> {
-    let error = |error: NativeApprovalError| error.to_string();
     let password = native_approval::prompt_master_password("Turn on Touch ID", false)
         .await
-        .map_err(error)?;
+        .map_err(describe)?;
     // Enrolling checks the password against the vault before Touch ID asks.
-    native_approval::enroll(&password).await.map_err(error)?;
+    native_approval::enroll(&password).await.map_err(describe)?;
     open(password).await
 }
 
@@ -170,7 +182,7 @@ pub fn App() -> impl IntoElement {
     window()
         .id("main")
         .title("sloosh")
-        .default_size(size(px(480.0), px(240.0)))
+        .default_size(size(px(480.0), px(280.0)))
         .content(content)
 }
 
@@ -252,10 +264,13 @@ fn content() -> impl IntoElement {
             }),
             true,
         ))
-        .child(line(
-            computed(move || problem.get().unwrap_or_default()),
-            true,
-        ))
+        .child(
+            text(move || problem.get().unwrap_or_default())
+                .w_full()
+                .text_size(px(13.0))
+                .line_height(px(20.0))
+                .text_color(move || theme().destructive),
+        )
         .child(view().flex_1())
         .child(
             view()
