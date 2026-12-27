@@ -156,6 +156,12 @@ GTK 4.14, and the script rejects binaries that need more. File times come from
 `SOURCE_DATE_EPOCH`, or the last commit when it is unset, so rebuilding the same
 checkout with the same toolchains and nfpm produces identical packages.
 
+`.github/workflows/linux-packages.yml` builds them on Ubuntu 24.04, then
+installs the `.deb` there and the `.rpm` on Fedora and runs
+`scripts/test-linux-package.sh`, which drives the installed app through setup,
+PIN, an approved SSH command, and an upgrade. It keeps the packages and
+screenshots for 7 days.
+
 Upgrading a package does not stop a running daemon. Clients refuse the old one
 until `sloosh daemon stop`, which ends its sessions and forwards. An open app
 offers "Restart to update", which stops the old daemon and restarts the app.

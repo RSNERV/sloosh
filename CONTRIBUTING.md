@@ -56,7 +56,7 @@ git diff --check
 
 Root CLI/daemon code retains MSRV 1.89. The isolated Tauri crate uses current
 stable Rust and its own lockfile. So does `gui/native`, the Native Shell app
-that will replace it: hosted CI does not build it yet. Copy `Sloosh`,
+that will replace it: hosted CI builds it only for the Linux packages. Copy `Sloosh`,
 `sloosh-approval`, `slooshd`, and `sloosh` into one directory to run it,
 because the helper trusts only an app or daemon beside it.
 [Releasing](docs/maintainers/releasing.md#linux-desktop-packages) covers its
