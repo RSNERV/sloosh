@@ -130,6 +130,9 @@ impl UnixChannel {
         channel
             .verify_peer_identity(expected_exe)
             .map_err(|source| {
+                if is_replaced_daemon(&source) {
+                    return source;
+                }
                 io::Error::new(
                     io::ErrorKind::PermissionDenied,
                     format!(
@@ -638,9 +641,30 @@ fn peer_pid_impl(fd: RawFd) -> io::Result<Option<u32>> {
     peer_credentials_impl(fd).map(|credentials| Some(credentials.pid))
 }
 
+/// The peer's program file is gone from disk, as after a package upgrade. Its
+/// identity can't be verified, so clients still refuse it.
+#[derive(Debug, thiserror::Error)]
+#[error("the running daemon's program was replaced or removed, likely by an upgrade")]
+struct ReplacedDaemon;
+
+pub(crate) fn is_replaced_daemon(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|inner| inner.is::<ReplacedDaemon>())
+}
+
 #[cfg(target_os = "linux")]
 fn peer_executable_path(pid: u32) -> io::Result<PathBuf> {
-    std::fs::canonicalize(PathBuf::from("/proc").join(pid.to_string()).join("exe"))
+    let link = PathBuf::from("/proc").join(pid.to_string()).join("exe");
+    std::fs::canonicalize(&link).map_err(|error| {
+        // A readable link to a missing file is a running, replaced program. An
+        // unreadable link is a process that has exited.
+        if error.kind() == io::ErrorKind::NotFound && std::fs::read_link(&link).is_ok() {
+            io::Error::new(io::ErrorKind::PermissionDenied, ReplacedDaemon)
+        } else {
+            error
+        }
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -1032,6 +1056,34 @@ mod tests {
 
         drop(server.await.expect("server task"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_replaced_program_is_told_apart_from_an_exited_one() {
+        let program =
+            std::env::temp_dir().join(format!("sloosh-replaced-test-{}", std::process::id()));
+        std::fs::copy("/bin/sleep", &program).expect("copy program");
+        let mut child = std::process::Command::new(&program)
+            .arg("30")
+            .spawn()
+            .expect("start program");
+        assert_eq!(
+            peer_executable_path(child.id()).expect("intact program"),
+            std::fs::canonicalize(&program).expect("canonical program")
+        );
+
+        std::fs::remove_file(&program).expect("remove program");
+        std::fs::copy("/bin/sleep", &program).expect("install new program");
+        let error = peer_executable_path(child.id()).expect_err("replaced program");
+        assert!(is_replaced_daemon(&error), "{error}");
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+
+        child.kill().expect("stop program");
+        child.wait().expect("reap program");
+        let error = peer_executable_path(child.id()).expect_err("exited program");
+        assert!(!is_replaced_daemon(&error), "{error}");
+        let _ = std::fs::remove_file(program);
     }
 
     #[tokio::test]

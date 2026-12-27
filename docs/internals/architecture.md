@@ -160,7 +160,9 @@ clients validate its path components, ownership, write permissions, file type,
 and executable mode. This deterministic rule lets Homebrew/Cargo/archive
 clients, a portable app, and the installed desktop share one daemon without
 trusting `PATH` lookup. A daemon already running from another copy is never
-replaced: the client refuses it and names both executables.
+replaced: the client refuses it and names both executables. On Linux a package
+upgrade deletes the running daemon's executable. Clients refuse that daemon too,
+and the Native Shell app offers to stop it and restart into the new version.
 
 Clients start the daemon through a double fork with its own session, so init or
 a subreaper adopts it even while the desktop app that started it keeps running.

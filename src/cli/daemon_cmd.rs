@@ -56,26 +56,14 @@ async fn cmd_daemon_start(socket_path: &Path) -> anyhow::Result<()> {
 }
 
 async fn cmd_daemon_stop(socket_path: &Path) -> anyhow::Result<()> {
-    // Shutdown carries no credentials and only reduces authority. Keep this
-    // recovery path operable even if the selected slooshd was replaced or
-    // removed; ordinary requests still require full peer verification.
-    let channel = match UnixChannel::connect_unverified(socket_path).await {
-        Ok(channel) => channel,
-        Err(error) if daemon_is_not_running_error(&error) => {
-            println!(
-                "sloosh daemon is not running (no socket at {})",
-                socket_path.display()
-            );
-            return Ok(());
-        }
-        Err(error) => return Err(daemon_connect_error(socket_path, error)),
-    };
-    let mut channel = channel;
-    channel.send(&Request::Shutdown).await?;
-    // A closed connection also proves shutdown if the daemon exits before
-    // flushing its acknowledgement.
-    let _: Option<Response> = channel.recv().await.unwrap_or(None);
-    println!("sloosh daemon stopped");
+    if client::stop_daemon(socket_path).await? {
+        println!("sloosh daemon stopped");
+    } else {
+        println!(
+            "sloosh daemon is not running (no socket at {})",
+            socket_path.display()
+        );
+    }
     Ok(())
 }
 

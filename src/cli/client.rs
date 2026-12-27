@@ -7,6 +7,7 @@
 //! exits quietly and this retry loop just keeps polling `connect` until
 //! whichever one won is ready.
 
+use super::daemon_cmd::{daemon_connect_error, daemon_is_not_running_error};
 use crate::daemon_discovery::daemon_executable;
 use crate::proto::{Request, Response, StatusReply, WIRE_PROTOCOL_VERSION};
 use crate::transport::Channel;
@@ -56,6 +57,32 @@ impl DaemonClient {
             response => anyhow::bail!("daemon returned {response:?} instead of status"),
         }
     }
+}
+
+/// Whether a client refused the running daemon because its program was
+/// replaced on disk, as a package upgrade does.
+pub fn daemon_was_replaced(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(unix::is_replaced_daemon)
+}
+
+/// Ask the daemon to shut down. Returns whether one was running.
+///
+/// Shutdown carries no credentials and only reduces authority. Keep this
+/// recovery path operable even if the selected slooshd was replaced or
+/// removed; ordinary requests still require full peer verification.
+pub async fn stop_daemon(socket_path: &Path) -> anyhow::Result<bool> {
+    let mut channel = match UnixChannel::connect_unverified(socket_path).await {
+        Ok(channel) => channel,
+        Err(error) if daemon_is_not_running_error(&error) => return Ok(false),
+        Err(error) => return Err(daemon_connect_error(socket_path, error)),
+    };
+    channel.send(&Request::Shutdown).await?;
+    // A closed connection also proves shutdown if the daemon exits before
+    // flushing its acknowledgement.
+    let _: Option<Response> = channel.recv().await.unwrap_or(None);
+    Ok(true)
 }
 
 /// Connect to the daemon, auto-spawning it (detached, logging to

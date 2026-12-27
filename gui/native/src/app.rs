@@ -6,8 +6,11 @@ use std::future::Future;
 use std::time::Duration;
 
 use nsh_base::theme;
-use nsh_core::{element::desktop::window, prelude::*};
-use sloosh::client::DaemonClient;
+use nsh_core::{
+    element::desktop::{restart, window},
+    prelude::*,
+};
+use sloosh::client::{DaemonClient, daemon_was_replaced, stop_daemon};
 use sloosh::daemon::vault;
 use sloosh::daemon_discovery::daemon_executable;
 use sloosh::local_approval::{PinStatus, PinStore};
@@ -23,6 +26,11 @@ const REFRESH: Duration = Duration::from_secs(2);
 enum Service {
     Starting,
     Running,
+    /// An upgrade replaced the running daemon's program or, with `app`, this
+    /// app's own. The helper refuses a replaced app, so it can't unlock.
+    Replaced {
+        app: bool,
+    },
     Failed(String),
 }
 
@@ -68,12 +76,43 @@ fn client() -> anyhow::Result<DaemonClient> {
     ))
 }
 
+/// Whether an upgrade put a new program where this one started from.
+fn app_was_replaced() -> bool {
+    cfg!(target_os = "linux")
+        && std::env::current_exe().is_ok_and(|running| !running.exists())
+        && nsh_core::restart::program_path().is_ok_and(|installed| installed.exists())
+}
+
 async fn service() -> Service {
+    if app_was_replaced() {
+        return Service::Replaced { app: true };
+    }
     let status = async { client()?.status().await }.await;
     match status {
         Ok(_) => Service::Running,
+        Err(error) if daemon_was_replaced(&error) => Service::Replaced { app: false },
         Err(error) => Service::Failed(format!("{error:#}")),
     }
+}
+
+/// Stop a replaced daemon and start the installed one. A daemon that is
+/// already the new one keeps running, with its sessions.
+async fn update_service() -> Outcome<()> {
+    let client = client().map_err(|error| format!("{error:#}"))?;
+    for attempt in 0..50 {
+        match client.status().await {
+            Err(error) if daemon_was_replaced(&error) => {}
+            // The window reports any other failure.
+            _ => return Ok(()),
+        }
+        if attempt == 0 {
+            stop_daemon(&resolve_socket_path())
+                .await
+                .map_err(|error| format!("{error:#}"))?;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    Err("The old service didn\u{2019}t stop. Try again.".into())
 }
 
 /// Open the vault. Argon2id runs on a blocking thread, never on the window's.
@@ -335,6 +374,28 @@ fn content() -> impl IntoElement {
         });
     }
 
+    // A replaced app can't unlock until it restarts.
+    let blocked = computed(move || busy.get() || running.get() == Service::Replaced { app: true });
+    let confirming = signal(false);
+    let update = move || {
+        busy.set(true);
+        problem.set(None);
+        spawn(async move {
+            match background(update_service()).await {
+                Ok(Ok(())) if app_was_replaced() => return restart(),
+                Ok(Ok(())) => {
+                    if let Ok(service) = background(service()).await {
+                        running.set(service);
+                    }
+                }
+                Ok(Err(error)) => problem.set(Some(error)),
+                Err(error) => problem.set(Some(error.to_string())),
+            }
+            confirming.set(false);
+            busy.set(false);
+        });
+    };
+
     let way = computed(move || quick(touch_id.get(), &pin.get()));
     let error_line = move || {
         when(
@@ -365,7 +426,7 @@ fn content() -> impl IntoElement {
                 Some(icons::LOCK),
                 || "Create vault".into(),
                 Emphasis::Solid,
-                move || busy.get(),
+                move || blocked.get(),
                 move || start(state, create()),
             ))
             .child(error_line())
@@ -413,7 +474,7 @@ fn content() -> impl IntoElement {
                                 Some(icons::FINGER),
                                 || "Unlock with Touch ID".into(),
                                 Emphasis::Solid,
-                                move || busy.get(),
+                                move || blocked.get(),
                                 move || start(state, unlock()),
                             )
                         },
@@ -428,7 +489,7 @@ fn content() -> impl IntoElement {
                                     _ => "Unlock with PIN".into(),
                                 },
                                 Emphasis::Solid,
-                                move || busy.get() || matches!(way.get(), Quick::PinWait(_)),
+                                move || blocked.get() || matches!(way.get(), Quick::PinWait(_)),
                                 move || start(state, unlock()),
                             )
                         },
@@ -440,7 +501,7 @@ fn content() -> impl IntoElement {
                                 Some(icons::LOCK),
                                 || "Unlock with Master Password".into(),
                                 Emphasis::Solid,
-                                move || busy.get(),
+                                move || blocked.get(),
                                 move || start(state, unlock_with_master_password()),
                             )
                         },
@@ -453,7 +514,7 @@ fn content() -> impl IntoElement {
                             action(
                                 || "Use Master Password",
                                 Emphasis::Outline,
-                                move || busy.get(),
+                                move || blocked.get(),
                                 move || start(state, unlock_with_master_password()),
                             )
                         },
@@ -496,7 +557,7 @@ fn content() -> impl IntoElement {
                     action(
                         || "Turn on",
                         Emphasis::Outline,
-                        move || busy.get(),
+                        move || blocked.get(),
                         move || start(state, turn_on()),
                     )
                 },
@@ -609,6 +670,61 @@ fn content() -> impl IntoElement {
                         .text_size(px(12.0))
                         .text_color(destructive),
                     )
+            },
+        ))
+        .child(when(
+            move || matches!(running.get(), Service::Replaced { .. }),
+            move || {
+                view()
+                    .w_full()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .px(px(16.0))
+                    .py(px(8.0))
+                    .border_b_1()
+                    .border_color(move || theme().border)
+                    .child(
+                        text(move || {
+                            if confirming.get() {
+                                "May interrupt sessions and forwards"
+                            } else {
+                                "Sloosh was updated"
+                            }
+                        })
+                        .flex_1()
+                        .text_size(px(13.0))
+                        .text_color(move || theme().foreground),
+                    )
+                    .child(when(
+                        move || confirming.get(),
+                        move || {
+                            action(
+                                || "Later",
+                                Emphasis::Outline,
+                                move || busy.get(),
+                                move || confirming.set(false),
+                            )
+                        },
+                    ))
+                    .child(action(
+                        move || {
+                            if confirming.get() {
+                                "Restart now"
+                            } else {
+                                "Restart to update"
+                            }
+                        },
+                        Emphasis::Solid,
+                        move || busy.get(),
+                        move || {
+                            if confirming.get_untracked() {
+                                update()
+                            } else {
+                                confirming.set(true)
+                            }
+                        },
+                    ))
             },
         ))
         .child(when(move || opened.get() == Vault::Missing, first_run))
