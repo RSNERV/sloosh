@@ -111,8 +111,9 @@ jobs:
     container:
       image: fedora:45
       # gnome-keyring-daemon carries this file capability and won't start
-      # without it.
-      options: --cap-add IPC_LOCK
+      # without it. An init reaps the old app after a restart, as every real
+      # system does; otherwise it stays listed as a zombie.
+      options: --init --cap-add IPC_LOCK
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
