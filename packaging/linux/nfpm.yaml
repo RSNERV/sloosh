@@ -1,0 +1,70 @@
+# Read by scripts/package-linux.sh, which runs nfpm in its staging directory.
+name: sloosh
+arch: ${SLOOSH_ARCH}
+version: ${SLOOSH_VERSION}
+section: net
+priority: optional
+maintainer: Rei Suzunami <116536096+ReiSuzunami@users.noreply.github.com>
+description: |
+  SSH with human-approved access for coding agents
+  Sloosh keeps SSH sessions running in the background and asks you before a
+  coding agent may use one of your hosts.
+homepage: https://github.com/RSNERV/sloosh
+license: MIT OR Apache-2.0
+
+contents:
+  # The helper trusts only an app or daemon beside it, and clients look for the
+  # installed daemon at this exact path.
+  - dst: /usr/lib/io.github.reisuzunami.sloosh
+    type: dir
+    file_info: { mode: 0755 }
+  - src: bin/
+    dst: /usr/lib/io.github.reisuzunami.sloosh/
+    file_info: { mode: 0755 }
+  - src: ../lib/io.github.reisuzunami.sloosh/sloosh
+    dst: /usr/bin/sloosh
+    type: symlink
+  - src: io.github.reisuzunami.sloosh.desktop
+    dst: /usr/share/applications/io.github.reisuzunami.sloosh.desktop
+    file_info: { mode: 0644 }
+  - src: io.github.reisuzunami.sloosh.metainfo.xml
+    dst: /usr/share/metainfo/io.github.reisuzunami.sloosh.metainfo.xml
+    file_info: { mode: 0644 }
+  - src: icon.png
+    dst: /usr/share/icons/hicolor/512x512/apps/io.github.reisuzunami.sloosh.png
+    file_info: { mode: 0644 }
+  - src: copyright
+    dst: /usr/share/doc/sloosh/copyright
+    file_info: { mode: 0644 }
+    packager: deb
+  - src: LICENSE-APACHE
+    dst: /usr/share/licenses/sloosh/LICENSE-APACHE
+    type: license
+    file_info: { mode: 0644 }
+    packager: rpm
+  - src: LICENSE-MIT
+    dst: /usr/share/licenses/sloosh/LICENSE-MIT
+    type: license
+    file_info: { mode: 0644 }
+    packager: rpm
+
+# Without a keyring service, PIN is unavailable and approval asks for the Master
+# Password, so one is recommended rather than required.
+overrides:
+  deb:
+    depends:
+      - libc6 (>= 2.39)
+      - libgtk-4-1 (>= 4.14)
+    recommends:
+      - gnome-keyring | kwallet6 | libkf5wallet-bin | keepassxc
+  rpm:
+    depends:
+      - glibc >= 2.39
+      - gtk4 >= 4.14
+    recommends:
+      - (gnome-keyring or kf6-kwallet or keepassxc)
+
+rpm:
+  summary: SSH with human-approved access for coding agents
+  # nfpm records the build machine's name otherwise.
+  buildhost: localhost

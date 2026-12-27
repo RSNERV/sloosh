@@ -56,9 +56,11 @@ git diff --check
 
 Root CLI/daemon code retains MSRV 1.89. The isolated Tauri crate uses current
 stable Rust and its own lockfile. So does `gui/native`, the Native Shell app
-that will replace it: it is not packaged or built by hosted CI yet. Copy
-`Sloosh`, `sloosh-approval`, `slooshd`, and `sloosh` into one directory to run
-it, because the helper trusts only an app or daemon beside it. Install
+that will replace it: hosted CI does not build it yet. Copy `Sloosh`,
+`sloosh-approval`, `slooshd`, and `sloosh` into one directory to run it,
+because the helper trusts only an app or daemon beside it.
+[Releasing](docs/maintainers/releasing.md#linux-desktop-packages) covers its
+Linux packages. Install
 [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) before running the
 dependency checks. All commands must pass. Hosted CI repeats formatting, lint,
 unit/integration tests on Linux and macOS, MSRV checking, dependency policy,

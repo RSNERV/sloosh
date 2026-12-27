@@ -269,7 +269,7 @@ without writing. Only a simple entry in `~/.sloosh/known_hosts` is replaceable;
 `~/.ssh/known_hosts` is never modified. Native success returns no bearer lease
 token to requester.
 
-The Linux helper, which no package ships yet, differs in four ways:
+The Linux helper, which no release ships yet, differs in four ways:
 
 - The vault master password is stored in Secret Service, such as GNOME Keyring,
   once PIN is enabled. Any process of the same user can read it there while the

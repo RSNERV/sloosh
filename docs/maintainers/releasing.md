@@ -135,6 +135,31 @@ payload must contain an independent GUI executable and private daemon, no
 public CLI, and no newly created CLI link. Do not describe the macOS artifact
 as notarized until Developer ID signing and Apple notarization are configured.
 
+## Linux desktop packages
+
+The release workflow does not build these yet. On Ubuntu 24.04, the oldest
+supported baseline, install `libgtk-4-dev` and
+[nfpm](https://github.com/goreleaser/nfpm), then build all four programs into
+one directory and package them:
+
+```sh
+export CARGO_TARGET_DIR="$PWD/target/linux-desktop"
+cargo build --release --bins --locked
+cargo +1.97.0 build --release --bins --locked \
+  --manifest-path gui/native/Cargo.toml
+scripts/package-linux.sh "$version" "$CARGO_TARGET_DIR/release" dist
+```
+
+This writes `Sloosh-<version>-linux-<arch>` as `.deb`, `.rpm`, and a portable
+`.tar.gz` for the machine's own architecture. The packages need glibc 2.39 and
+GTK 4.14, and the script rejects binaries that need more. File times come from
+`SOURCE_DATE_EPOCH`, or the last commit when it is unset, so rebuilding the same
+checkout with the same toolchains and nfpm produces identical packages.
+
+Upgrading a package does not stop a running daemon. Clients refuse the old one
+until `sloosh daemon stop`, which ends its sessions and forwards. An open app
+offers "Restart to update", which stops the old daemon and restarts the app.
+
 ## Homebrew tap
 
 After the GitHub assets are final, update the tap formula URLs and SHA-256

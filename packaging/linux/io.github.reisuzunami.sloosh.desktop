@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Sloosh
+Comment=SSH sessions with human-approved access for coding agents
+Comment[zh_CN]=由人批准编程智能体访问的 SSH 会话
+Exec=/usr/lib/io.github.reisuzunami.sloosh/Sloosh
+Icon=io.github.reisuzunami.sloosh
+Terminal=false
+Categories=Network;RemoteAccess;
+Keywords=ssh;sftp;terminal;
+StartupNotify=true
+StartupWMClass=io.github.reisuzunami.sloosh

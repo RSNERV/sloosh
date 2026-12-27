@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.reisuzunami.sloosh</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <name>Sloosh</name>
+  <summary>SSH with human-approved access for coding agents</summary>
+  <developer id="io.github.reisuzunami">
+    <name>Rei Suzunami</name>
+  </developer>
+  <description>
+    <p>
+      Sloosh keeps SSH sessions running in the background and asks you before a
+      coding agent may use one of your hosts. Passwords and keys stay in an
+      encrypted vault that agents cannot read.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.reisuzunami.sloosh.desktop</launchable>
+  <url type="homepage">https://github.com/RSNERV/sloosh</url>
+  <url type="bugtracker">https://github.com/RSNERV/sloosh/issues</url>
+  <provides>
+    <binary>sloosh</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+</component>

@@ -340,7 +340,13 @@ On Linux the daemon reads the credential itself, so `begin` runs only when none
 is stored or the keyring is missing or locked. The helper then lists the
 requested hosts and takes the Master Password. If unlocking reveals more jump
 hosts, a second window lists the whole scope and asks again; otherwise the first
-answer approves it. No Linux package ships the helper yet.
+answer approves it.
+
+`scripts/package-linux.sh` puts the app, helper, daemon, and CLI together in
+`/usr/lib/io.github.reisuzunami.sloosh`, owned by root, and links
+`/usr/bin/sloosh` to the CLI. It packages our own binaries rather than using
+`nsh package`, whose generated runner replaces `gui/native/src/main.rs` and so
+drops its core-dump setting. No release includes these packages yet.
 
 Human CLI approval, `sloosh host trust`, and the desktop Hosts trust flow
 inspect host keys in dependency order. Each jump is trusted before targets
