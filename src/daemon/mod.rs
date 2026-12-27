@@ -226,6 +226,50 @@ pub async fn run_with_dangerous_bypass(
     Ok(())
 }
 
+/// What the approval window says about a host an agent asks to add. A name
+/// that could be mistaken for the words around it is quoted and escaped.
+fn enroll_purpose(
+    alias: &str,
+    user: Option<&str>,
+    hostname: &str,
+    port: Option<u16>,
+    auth: proto::HostAuthKind,
+    route: &proto::HostRoute,
+) -> String {
+    fn name(value: &str) -> String {
+        let plain = |c: char| c.is_alphanumeric() || matches!(c, '.' | '-' | '_');
+        if !value.is_empty() && value.chars().all(plain) {
+            value.into()
+        } else {
+            format!("{value:?}")
+        }
+    }
+    let user = user.map_or_else(String::new, |user| format!("{}@", name(user)));
+    let host = match hostname.parse::<std::net::Ipv6Addr>() {
+        Ok(address) if port.is_some() => format!("[{address}]"),
+        Ok(address) => address.to_string(),
+        Err(_) => name(hostname),
+    };
+    let port = port.map_or_else(String::new, |port| format!(":{port}"));
+    let auth = match auth {
+        proto::HostAuthKind::Agent => "SSH agent",
+        proto::HostAuthKind::Password => "password",
+        proto::HostAuthKind::KeyFile => "key file",
+        proto::HostAuthKind::PrivateKey => "private key",
+    };
+    let route = match route {
+        proto::HostRoute::Direct => String::new(),
+        proto::HostRoute::ManagedHost { alias: jump }
+        | proto::HostRoute::ProxyJump { spec: jump } => {
+            format!(", via {}", name(jump))
+        }
+    };
+    format!(
+        "Add {}: {user}{host}{port}, {auth}{route}. Access is approved separately.",
+        name(alias)
+    )
+}
+
 async fn handle_connection(
     mut chan: unix::UnixChannel,
     start: Instant,
@@ -972,33 +1016,66 @@ async fn handle_connection(
                 route,
             } => {
                 let result = async {
-                    anyhow::ensure!(vault::exists(), "Initialize the vault in Sloosh before adding hosts from an Agent.");
+                    anyhow::ensure!(
+                        vault::exists(),
+                        "Initialize the vault in Sloosh before adding hosts from an Agent."
+                    );
                     let auth = match auth {
                         proto::HostAuthKind::Agent => {
-                            anyhow::ensure!(key_file.is_none(), "Agent authentication does not accept a key file.");
+                            anyhow::ensure!(
+                                key_file.is_none(),
+                                "Agent authentication does not accept a key file."
+                            );
                             vault::AuthMethod::Agent
                         }
                         proto::HostAuthKind::KeyFile => vault::AuthMethod::KeyFile {
-                            path: key_file.ok_or_else(|| anyhow::anyhow!("Choose a private key file."))?,
+                            path: key_file
+                                .ok_or_else(|| anyhow::anyhow!("Choose a private key file."))?,
                         },
                         proto::HostAuthKind::Password => {
-                            anyhow::ensure!(key_file.is_none(), "Password authentication does not accept a key file.");
+                            anyhow::ensure!(
+                                key_file.is_none(),
+                                "Password authentication does not accept a key file."
+                            );
                             vault::AuthMethod::Password {
-                                password: native_approval::prompt_ssh_password(&alias).await?.into_string(),
+                                password: native_approval::prompt_ssh_password(&alias)
+                                    .await?
+                                    .into_string(),
                             }
                         }
-                        proto::HostAuthKind::PrivateKey => anyhow::bail!("Paste private keys in the Sloosh host editor, not through an Agent."),
+                        proto::HostAuthKind::PrivateKey => anyhow::bail!(
+                            "Paste private keys in the Sloosh host editor, not through an Agent."
+                        ),
                     };
-                    let purpose = format!("Add Sloosh host {alias:?}: {user:?}@{hostname:?}:{port:?}, authentication {:?}, route {route:?}. This does not grant a connection lease.", auth.kind());
+                    let purpose = enroll_purpose(
+                        &alias,
+                        user.as_deref(),
+                        &hostname,
+                        port,
+                        auth.kind(),
+                        &route,
+                    );
                     let password = if dangerous_bypass_enabled() {
                         native_approval::unlock_from_keychain().await?
                     } else {
                         native_approval::prompt_master_password(&purpose, false).await?
                     };
-                    vault::add_entry(&alias, vault::HostEntry { hostname, port, user, auth, route },
-                        password.expose_secret().as_bytes(), false).await?;
+                    vault::add_entry(
+                        &alias,
+                        vault::HostEntry {
+                            hostname,
+                            port,
+                            user,
+                            auth,
+                            route,
+                        },
+                        password.expose_secret().as_bytes(),
+                        false,
+                    )
+                    .await?;
                     Ok::<(), anyhow::Error>(())
-                }.await;
+                }
+                .await;
                 chan.send(&match result {
                     Ok(()) => Response::Ok,
                     Err(error) => Response::Error {
@@ -1088,4 +1165,54 @@ async fn handle_connection(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proto::{HostAuthKind, HostRoute};
+
+    #[test]
+    fn adding_a_host_reads_plainly_and_quotes_misleading_names() {
+        assert_eq!(
+            enroll_purpose(
+                "web",
+                Some("u"),
+                "127.0.0.1",
+                None,
+                HostAuthKind::Password,
+                &HostRoute::Direct
+            ),
+            "Add web: u@127.0.0.1, password. Access is approved separately."
+        );
+        assert_eq!(
+            enroll_purpose(
+                "db",
+                None,
+                "2001:db8::1",
+                Some(2222),
+                HostAuthKind::KeyFile,
+                &HostRoute::ManagedHost {
+                    alias: "bastion".into()
+                },
+            ),
+            "Add db: [2001:db8::1]:2222, key file, via bastion. Access is approved separately."
+        );
+        // Neither a name that imitates the sentence nor one with hidden or
+        // line-breaking characters reads as anything but a quoted name.
+        assert_eq!(
+            enroll_purpose(
+                "web: root@good.example, password",
+                Some("root@good.example"),
+                "evil\n\u{202e}",
+                None,
+                HostAuthKind::Agent,
+                &HostRoute::ProxyJump {
+                    spec: "a@b:22".into()
+                },
+            ),
+            "Add \"web: root@good.example, password\": \"root@good.example\"@\"evil\\n\\u{202e}\", \
+             SSH agent, via \"a@b:22\". Access is approved separately."
+        );
+    }
 }
