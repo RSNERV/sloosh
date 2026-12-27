@@ -22,9 +22,22 @@ permissions:
 
 jobs:
   build:
-    name: Build (Ubuntu 24.04)
-    # The oldest supported baseline; a newer one raises the glibc requirement.
-    runs-on: ubuntu-24.04
+    name: Build (Ubuntu 24.04, ${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest supported baseline; a newer one raises the glibc
+        # requirement.
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+            nfpm_arch: x86_64
+            nfpm_sha256: 494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            nfpm_arch: arm64
+            nfpm_sha256: c8fbda66464c76d0dff238ac6edbca5d818c14b333a10611f7dd9a492b7cefde
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -46,10 +59,9 @@ jobs:
           version=2.49.2
           archive="$RUNNER_TEMP/nfpm.tar.gz"
           curl -fsSL -o "$archive" \
-            "https://github.com/goreleaser/nfpm/releases/download/v${version}/nfpm_${version}_Linux_x86_64.tar.gz"
-          printf '%s  %s\n' \
-            '494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15' \
-            "$archive" | sha256sum -c -
+            "https://github.com/goreleaser/nfpm/releases/download/v${version}/nfpm_${version}_Linux_${{ matrix.nfpm_arch }}.tar.gz"
+          printf '%s  %s\n' '${{ matrix.nfpm_sha256 }}' "$archive" |
+            sha256sum -c -
           sudo tar -xzf "$archive" -C /usr/local/bin nfpm
 
       - name: Build and package
@@ -66,15 +78,23 @@ jobs:
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: linux-packages
+          name: linux-packages-${{ matrix.arch }}
           path: dist/
           if-no-files-found: error
           retention-days: 7
 
   ubuntu:
-    name: Install and run (Ubuntu 24.04)
+    name: Install and run (Ubuntu 24.04, ${{ matrix.arch }})
     needs: build
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -83,7 +103,7 @@ jobs:
 
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: linux-packages
+          name: linux-packages-${{ matrix.arch }}
           path: dist
 
       - name: Install
@@ -99,14 +119,22 @@ jobs:
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
-          name: screenshots-ubuntu
+          name: screenshots-ubuntu-${{ matrix.arch }}
           path: /tmp/screenshots
           retention-days: 7
 
   fedora:
-    name: Install and run (Fedora 45)
+    name: Install and run (Fedora 45, ${{ matrix.arch }})
     needs: build
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     container:
       image: fedora:45
@@ -121,7 +149,7 @@ jobs:
 
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: linux-packages
+          name: linux-packages-${{ matrix.arch }}
           path: dist
 
       - name: Install
@@ -140,6 +168,6 @@ jobs:
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
-          name: screenshots-fedora
+          name: screenshots-fedora-${{ matrix.arch }}
           path: /tmp/screenshots
           retention-days: 7

@@ -156,8 +156,8 @@ GTK 4.14, and the script rejects binaries that need more. File times come from
 `SOURCE_DATE_EPOCH`, or the last commit when it is unset, so rebuilding the same
 checkout with the same toolchains and nfpm produces identical packages.
 
-`.github/workflows/linux-packages.yml` builds them on Ubuntu 24.04, then
-installs the `.deb` there and the `.rpm` on Fedora and runs
+`.github/workflows/linux-packages.yml` builds them on Ubuntu 24.04 for x86_64
+and aarch64, each on its own architecture, then installs the `.deb` there and the `.rpm` on Fedora and runs
 `scripts/test-linux-package.sh`, which drives the installed app through setup,
 PIN, an approved SSH command, and an upgrade. It keeps the packages and
 screenshots for 7 days.
