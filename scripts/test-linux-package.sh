@@ -171,7 +171,8 @@ app="$(running Sloosh)"
 daemon="$(running slooshd)"
 case "$package" in
   *.deb) sudo -n dpkg -i "$package" >/dev/null ;;
-  *.rpm) sudo -n rpm -U --replacepkgs "$package" ;;
+  # Fedora's plain rpm refuses unsigned packages; dnf accepts a local file.
+  *.rpm) sudo -n dnf reinstall -y "$package" >/dev/null ;;
 esac
 sleep 4
 [[ "$(running slooshd)" == "$daemon" ]] || fail "the upgrade stopped the daemon"
