@@ -540,6 +540,29 @@ private final class ApprovalMethodButtonsView: NSView {
     }
 }
 
+/// Runs a closure as a button's action, so an alert button can check its
+/// fields and keep the alert open instead of always ending it.
+private final class ButtonAction: NSObject {
+    private let handler: () -> Void
+
+    init(_ handler: @escaping () -> Void) {
+        self.handler = handler
+    }
+
+    @objc func run() {
+        handler()
+    }
+}
+
+/// A red line under a field that says why the entry can't be used yet.
+private func problemLabel() -> NSTextField {
+    let label = NSTextField(labelWithString: "")
+    label.font = .systemFont(ofSize: 12)
+    label.textColor = .systemRed
+    label.heightAnchor.constraint(equalToConstant: 16).isActive = true
+    return label
+}
+
 private final class PINCodeInputView: NSView, NSTextFieldDelegate {
     private static let digitCount = 6
     private let fields: [NSSecureTextField]
@@ -783,11 +806,13 @@ private func promptMasterPassword(
             placeholder: "Enter vault password again"
         )
         let second = secondSection.field
-        let stack = NSStackView(views: [firstSection.view, secondSection.view])
+        let problem = problemLabel()
+        let stack = NSStackView(views: [firstSection.view, secondSection.view, problem])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
-        stack.frame = NSRect(x: 0, y: 0, width: 320, height: 116)
+        stack.setCustomSpacing(6, after: secondSection.view)
+        stack.frame = NSRect(x: 0, y: 0, width: 320, height: 138)
         firstSection.view.widthAnchor.constraint(equalToConstant: 320).isActive = true
         firstSection.view.heightAnchor.constraint(equalToConstant: 52).isActive = true
         secondSection.view.widthAnchor.constraint(equalToConstant: 320).isActive = true
@@ -796,9 +821,30 @@ private func promptMasterPassword(
         DispatchQueue.main.async {
             alert.window.makeFirstResponder(first)
         }
-        alert.addButton(withTitle: "Create Vault")
+        let createButton = alert.addButton(withTitle: "Create Vault")
         alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else {
+        // Check the entries before the alert ends, so a mistake keeps what was
+        // typed in the first field and asks only for the confirmation again.
+        let check = ButtonAction { [weak alert] in
+            guard let alert else {
+                return
+            }
+            if first.stringValue.isEmpty {
+                problem.stringValue = "Enter a Master Password."
+                alert.window.makeFirstResponder(first)
+            } else if first.stringValue != second.stringValue {
+                problem.stringValue = "Doesn\u{2019}t match. Enter it again."
+                second.stringValue = ""
+                alert.window.makeFirstResponder(second)
+            } else {
+                NSApplication.shared.stopModal(withCode: .alertFirstButtonReturn)
+            }
+        }
+        createButton.target = check
+        createButton.action = #selector(ButtonAction.run)
+        let result = withExtendedLifetime(check) { alert.runModal() }
+        alert.window.orderOut(nil)
+        guard result == .alertFirstButtonReturn else {
             return .error("cancelled", "Master Password input was cancelled")
         }
         guard !first.stringValue.isEmpty, first.stringValue == second.stringValue else {
@@ -863,12 +909,14 @@ private func promptNewPin() -> Response {
     let first = PINCodeInputView(label: "New PIN", autofocus: true)
     let second = PINCodeInputView(label: "Confirm PIN")
     first.nextInput = second
-    let stack = NSStackView(views: [first, second])
+    let problem = problemLabel()
+    let stack = NSStackView(views: [first, second, problem])
     stack.orientation = .vertical
     stack.alignment = .leading
     stack.distribution = .fill
     stack.spacing = 12
-    stack.frame = NSRect(x: 0, y: 0, width: 320, height: 148)
+    stack.setCustomSpacing(6, after: second)
+    stack.frame = NSRect(x: 0, y: 0, width: 320, height: 170)
     first.widthAnchor.constraint(equalToConstant: 320).isActive = true
     first.heightAnchor.constraint(equalToConstant: 68).isActive = true
     second.widthAnchor.constraint(equalToConstant: 320).isActive = true
@@ -882,9 +930,12 @@ private func promptNewPin() -> Response {
             enableButton?.isEnabled = false
             return
         }
-        enableButton?.isEnabled = first.isComplete
-            && second.isComplete
-            && first.pin == second.pin
+        let complete = first.isComplete && second.isComplete
+        // Say why Enable stays off once both PINs are typed and differ.
+        problem.stringValue = complete && first.pin != second.pin
+            ? "Doesn\u{2019}t match. Fix either PIN."
+            : ""
+        enableButton?.isEnabled = complete && first.pin == second.pin
     }
     first.onChange = updateButton
     second.onChange = updateButton
