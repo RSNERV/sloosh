@@ -65,7 +65,7 @@ done
 
 # nfpm.yaml depends only on glibc 2.39 and GTK 4.14. Reject a binary that needs a
 # newer glibc or a library that those two do not bring along.
-provided='^(ld-linux-(x86-64|aarch64)|lib(c|m|gcc_s|gtk-4|glib-2\.0|gobject-2\.0|gio-2\.0|cairo|pango-1\.0|pangocairo-1\.0|pangoft2-1\.0|harfbuzz|fontconfig|graphene-1\.0))\.so'
+provided='^(ld-linux-(x86-64|aarch64)|lib(c|m|gcc_s|gtk-4|glib-2\.0|gobject-2\.0|gio-2\.0|cairo|cairo-gobject|gdk_pixbuf-2\.0|pango-1\.0|pangocairo-1\.0|pangoft2-1\.0|harfbuzz|fontconfig|graphene-1\.0))\.so'
 for name in "${binaries[@]}"; do
   glibc="$(
     readelf --version-info --wide "$binary_dir/$name" |
